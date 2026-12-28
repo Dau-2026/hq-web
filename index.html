@@ -2,12 +2,12 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Штаб</title><link rel="stylesheet" href="style.css"><script type="module" src="app.js"></script></head>
 <body><header><div class="wrap"><span id="date"></span><h1>Штаб</h1></div></header>
 <main class="wrap" id="workspace" hidden>
-<section aria-labelledby="today"><h2 id="today">Сегодня</h2><div id="actions"></div><details id="more" hidden><summary>Все дела</summary><div id="remaining"></div></details></section>
+<section aria-labelledby="today" class="focus"><div class="section-head"><div><h2 id="today">Сегодня</h2><p id="task-count" class="meta"></p></div><button id="add-task" type="button" class="secondary">Добавить дело</button></div><div id="actions"></div><details id="more" hidden><summary>Все дела</summary><div id="remaining"></div></details></section>
 <section aria-labelledby="media"><h2 id="media">Материалы</h2><div id="materials"></div></section>
-<details><summary>Журнал отметок и ответов</summary><div id="history"></div></details>
+<details class="journal card" id="journal"><summary>Журнал отметок и ответов <span class="count" id="history-count">0</span></summary><div id="history"></div></details>
 </main><main class="wrap" id="access"><p id="access-message">Проверяю доступ…</p><form id="login" hidden><label>Почта <input required type="email" autocomplete="username"></label><label>Пароль <input required type="password" autocomplete="current-password"></label><button>Войти</button></form></main>
-<dialog id="detail"><div id="content"></div><form method="dialog"><button class="secondary">Закрыть</button></form></dialog>
+<dialog id="task-dialog"><form id="task-form"><h2>Новое дело</h2><label>Что сделать<input name="title" required maxlength="300"></label><label>Сфера<select name="area"><option value="personal">Личное</option><option value="work">Работа</option><option value="business">Бизнес</option><option value="study">Учёба</option></select></label><div class="controls"><button type="button" class="secondary" id="task-cancel">Отмена</button><button>Добавить</button></div><p role="status" id="task-feedback"></p></form></dialog><dialog id="detail"><div id="content"></div><form method="dialog"><button class="secondary">Закрыть</button></form></dialog>
 <dialog id="answer"><form id="response"><h2>Ответ</h2><label>Ваш ответ<textarea required rows="5"></textarea></label><div class="controls"><button type="button" class="secondary" id="mic">Микрофон</button><button type="button" class="secondary" id="cancel">Отмена</button><button>Сохранить</button></div><p role="status" id="voice"></p></form></dialog>
-<aside id="notice" hidden><span role="status" id="message"></span><button id="undo" hidden>Отменить</button></aside>
+<aside id="notice" hidden><span role="status" id="message"></span><button id="show-history" hidden>Журнал</button><button id="undo" hidden>Отменить</button></aside>
 </body></html>
 
