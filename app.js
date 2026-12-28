@@ -149,8 +149,61 @@ function openItem(item) {
   content.append(controls);
   byId('detail').showModal();
 }
+let weekOffset=0;
+function dayKey(date) {
+  return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+}
+function weekDates() {
+  const today=new Date(dayKey(new Date())+'T12:00:00Z');
+  today.setUTCDate(today.getUTCDate()-(today.getUTCDay()+6)%7+weekOffset*7);
+  return Array.from({length:7},(_,i)=>new Date(today.getTime()+i*86400000));
+}
+function addTaskFor(day) {
+  byId('task-form').reset();
+  byId('task-form').elements.date.value=day;
+  byId('task-feedback').textContent='';
+  byId('task-dialog').showModal();
+}
+function renderWeek() {
+  const dates=weekDates();
+  const dateLabel=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',timeZone:'Europe/Stockholm'});
+  byId('week-label').textContent=dateLabel.format(dates[0])+' — '+dateLabel.format(dates[6]);
+  byId('week-grid').replaceChildren(...dates.map(date=>{
+    const key=dayKey(date);
+    const cell=element('article',null,'day-cell');
+    if(key===dayKey(new Date())) cell.classList.add('current-day');
+    const head=element('div',null,'day-head');
+    const label=new Intl.DateTimeFormat('ru-RU',{weekday:'short',day:'numeric',timeZone:'Europe/Stockholm'}).format(date);
+    const add=button('+',()=>addTaskFor(key),true);
+    add.setAttribute('aria-label','Добавить дело на '+label);
+    head.append(element('strong',label),add);
+    cell.append(head);
+    for(const item of state.items.filter(x=>x.kind==='task'&&x.scheduled_for===key)){
+      const done=state.marks[item.id]?.status==='done';
+      const action=button(item.title,()=>mark(item,done?'open':'done'),true);
+      action.dataset.area=item.area||'personal';
+      action.classList.add('calendar-task');
+      action.setAttribute('aria-pressed',String(done));
+      action.setAttribute('aria-label',item.title+(done?' — снять отметку':' — отметить сделанным'));
+      cell.append(action);
+    }
+    return cell;
+  }));
+}
+function renderProjects() {
+  const panels=state.items.filter(x=>x.kind==='project').map(item=>{
+    const panel=element('details',null,'card project-cell');
+    panel.dataset.area=item.area||'personal';
+    const title=element('summary',item.title);
+    panel.append(title,element('p',item.body,'project-text'));
+    return panel;
+  });
+  byId('project-list').replaceChildren(...(panels.length?panels:[element('p','Карточки из прежнего Штаба пока не перенесены.','meta')]));
+}
 function render() {
-  const actions=state.items.filter(item=>!categories[item.kind]&&(!state.marks[item.id]||state.marks[item.id].status==='open'));
+  renderWeek();
+  renderProjects();
+  const actions=state.items.filter(item=>['task','question'].includes(item.kind)&&(!item.scheduled_for||item.scheduled_for<=dayKey(new Date()))&&(!state.marks[item.id]||state.marks[item.id].status==='open'));
   byId('task-count').textContent=actions.length ? 'Открыто: '+actions.length : '';
   byId('history-count').textContent=Object.values(state.marks).filter(mark=>mark.status!=='open').length;
   const expanded=new Set([...byId('materials').querySelectorAll('details[open]')].map(panel=>panel.dataset.kind));
@@ -213,7 +266,10 @@ byId('show-history').onclick=()=>{
   byId('journal').scrollIntoView({block:'start'});
   byId('journal').querySelector('summary').focus();
 };
-byId('add-task').onclick=()=>{byId('task-form').reset();byId('task-feedback').textContent='';byId('task-dialog').showModal();};
+byId('add-task').onclick=()=>addTaskFor(dayKey(new Date()));
+byId('week-prev').onclick=()=>{weekOffset--;renderWeek();};
+byId('week-next').onclick=()=>{weekOffset++;renderWeek();};
+document.querySelector('.station-nav a[href="#journal"]').onclick=()=>{byId('journal').open=true;};
 byId('task-cancel').onclick=()=>byId('task-dialog').close();
 byId('task-form').addEventListener('submit',async event=>{
   event.preventDefault();
@@ -221,7 +277,7 @@ byId('task-form').addEventListener('submit',async event=>{
   const fields=new FormData(form);
   const title=String(fields.get('title')).trim();
   if(!title||state.pending) return;
-  const item={id:crypto.randomUUID(),kind:'task',title,body:'',area:fields.get('area'),priority:100};
+  const item={id:crypto.randomUUID(),kind:'task',title,body:'',area:fields.get('area'),scheduled_for:fields.get('date'),priority:100};
   state.pending=true;
   try {
     const rows=preview?[item]:await request('/rest/v1/hq_items',{
@@ -231,7 +287,9 @@ byId('task-form').addEventListener('submit',async event=>{
     state.items.push(rows[0]);
     render();
     byId('task-dialog').close();
-    if(state.items.filter(x=>!categories[x.kind]&&(!state.marks[x.id]||state.marks[x.id].status==='open')).length>3) {
+    if(item.scheduled_for!==dayKey(new Date())){
+      flash('Дело добавлено в календарь на '+item.scheduled_for.split('-').reverse().join('.')+'.');
+    }else if(!byId('more').hidden) {
       byId('more').open=true;
       flash('Дело добавлено в «Все дела».');
     }else{
