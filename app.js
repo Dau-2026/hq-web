@@ -1,6 +1,7 @@
 import { settings } from './config.js';
 
 const byId = id => document.getElementById(id);
+const areas = {work:'Работа',business:'Бизнес',study:'Учёба',personal:'Личное'};
 const categories = { podcast:'Подкасты', lesson:'Уроки', news:'Новости', result:'Результаты ИИ' };
 const demo = [
   { id:'review', kind:'question', title:'Как прошёл урок?', body:'Можно ответить текстом или голосом.', priority:1 },
@@ -38,6 +39,7 @@ function flash(message, undo=null) {
   byId('message').textContent=message;
   byId('undo').hidden=!undo;
   byId('notice').hidden=false;
+  byId('show-history').hidden=!undo||!message.startsWith('Сохранено');
 }
 let refreshPending;
 async function renewSession() {
@@ -110,8 +112,10 @@ async function mark(item,status,answer=null,previous=null) {
 }
 function taskCard(item) {
   const card=element('article',null,'card task');
+  card.dataset.area=item.area||'personal';
   const text=element('div');
-  text.append(element('h3',item.title),element('p',item.body,'meta'));
+  text.append(element('p',item.kind==='question'?'Нужен ответ':areas[item.area]||'Личное','task-label'),element('h3',item.title));
+  if(item.body) text.append(element('p',item.body,'meta'));
   const action=item.kind==='question'
     ?button('Ответить',()=>{state.selected=item;byId('response').reset();byId('voice').textContent='';byId('answer').showModal();})
     :button('Сделано',()=>mark(item,'done'));
@@ -147,13 +151,20 @@ function openItem(item) {
 }
 function render() {
   const actions=state.items.filter(item=>!categories[item.kind]&&(!state.marks[item.id]||state.marks[item.id].status==='open'));
-  byId('actions').replaceChildren(...(actions.length?actions.slice(0,3).map(taskCard):[element('p','Открытых дел нет.','meta')]));
+  byId('task-count').textContent=actions.length ? 'Открыто: '+actions.length : '';
+  byId('history-count').textContent=Object.values(state.marks).filter(mark=>mark.status!=='open').length;
+  const expanded=new Set([...byId('materials').querySelectorAll('details[open]')].map(panel=>panel.dataset.kind));
+  byId('actions').replaceChildren(...(actions.length?actions.slice(0,3).map(taskCard):[element('p','На сегодня открытых дел нет.','empty')]));
   byId('more').hidden=actions.length<=3;
   byId('remaining').replaceChildren(...actions.slice(3).map(taskCard));
   byId('materials').replaceChildren(...Object.entries(categories).map(([kind,label])=>{
     const panel=element('details',null,'card');
     const items=state.items.filter(item=>item.kind===kind&&state.marks[item.id]?.status!=='seen');
-    panel.append(element('summary',label+(items.length?' · '+items.length:'')));
+    panel.dataset.kind=kind;
+    panel.open=expanded.has(kind);
+    const heading=element('summary');
+    heading.append(element('span',label),element('span',String(items.length),'count'));
+    panel.append(heading);
     for(const item of items) {
       const row=element('div',null,'media-entry');
       row.append(button(item.title,()=>openItem(item),true));
@@ -166,7 +177,8 @@ function render() {
     .sort((a,b)=>Date.parse(state.marks[b.id].marked_at)-Date.parse(state.marks[a.id].marked_at));
   byId('history').replaceChildren(...history.map(item=>{
     const record=state.marks[item.id];
-    const card=element('article',null,'card');
+    const card=element('article',null,'card journal-entry');
+    card.dataset.area=item.area||'personal';
     const date=record.marked_at?new Date(record.marked_at).toLocaleString('ru-RU'):'';
     const label={done:'Сделано',seen:'Просмотрено',answered:item.processed_at?'Учтён ИИ':'Ответ сохранён'}[record.status];
     card.append(element('h3',item.title),element('p',label+' · '+date,'meta'));
@@ -196,6 +208,39 @@ async function show() {
 }
 byId('date').textContent=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Stockholm'}).format(new Date());
 byId('undo').onclick=()=>state.undo?.();
+byId('show-history').onclick=()=>{
+  byId('journal').open=true;
+  byId('journal').scrollIntoView({block:'start'});
+  byId('journal').querySelector('summary').focus();
+};
+byId('add-task').onclick=()=>{byId('task-form').reset();byId('task-feedback').textContent='';byId('task-dialog').showModal();};
+byId('task-cancel').onclick=()=>byId('task-dialog').close();
+byId('task-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  const fields=new FormData(form);
+  const title=String(fields.get('title')).trim();
+  if(!title||state.pending) return;
+  const item={id:crypto.randomUUID(),kind:'task',title,body:'',area:fields.get('area'),priority:100};
+  state.pending=true;
+  try {
+    const rows=preview?[item]:await request('/rest/v1/hq_items',{
+      method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(item),
+    });
+    if(rows.length!==1) throw new Error('Запись не подтверждена');
+    state.items.push(rows[0]);
+    render();
+    byId('task-dialog').close();
+    if(state.items.filter(x=>!categories[x.kind]&&(!state.marks[x.id]||state.marks[x.id].status==='open')).length>3) {
+      byId('more').open=true;
+      flash('Дело добавлено в «Все дела».');
+    }else{
+      flash('Дело добавлено в «Сегодня».');
+    }
+  } catch {
+    byId('task-feedback').textContent='Дело не сохранилось. Текст остался в поле.';
+  } finally {state.pending=false;}
+});
 byId('cancel').onclick=()=>byId('answer').close();
 byId('answer').addEventListener('close',()=>{state.speech?.abort();state.speech=null;});
 byId('response').addEventListener('submit',async event=>{
