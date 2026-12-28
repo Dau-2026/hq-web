@@ -1,0 +1,220 @@
+import { settings } from './config.js';
+
+const byId = id => document.getElementById(id);
+const categories = { podcast:'Подкасты', lesson:'Уроки', news:'Новости', result:'Результаты ИИ' };
+const demo = [
+  { id:'review', kind:'question', title:'Как прошёл урок?', body:'Можно ответить текстом или голосом.', priority:1 },
+  { id:'study', kind:'task', title:'Повторить шведские слова', body:'Короткое занятие', priority:2 },
+  { id:'walk', kind:'task', title:'Прогулка', priority:3 },
+  { id:'notes', kind:'task', title:'Посмотреть заметки', priority:4 },
+  { id:'episode', kind:'podcast', title:'Почему мы откладываем решения?', body:'Пример карточки выпуска. Здесь появятся текст беседы, аудио и источники.', priority:0 },
+  { id:'lesson', kind:'lesson', title:'Практика шведского', body:'Пример урока.', priority:0 },
+  { id:'news', kind:'news', title:'Новости появятся здесь', body:'Пример карточки новости.', priority:0 },
+  { id:'summary', kind:'result', title:'Итог работы помощника', body:'Пример результата, который открывается в Штабе.', priority:0 },
+];
+const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname === '' && location.protocol === 'file:';
+const preview = local && !settings.url;
+const authKey = 'hq-session';
+const state = { items:[], marks:{}, session:null, selected:null, undo:null, pending:false, speech:null };
+
+function element(tag, text, className) {
+  const node=document.createElement(tag);
+  if(text) node.textContent=text;
+  if(className) node.className=className;
+  return node;
+}
+function button(label, action, secondary=false) {
+  const node=element('button',label,secondary?'secondary':null);
+  node.type='button';
+  node.addEventListener('click',action);
+  return node;
+}
+function safeLink(raw) {
+  try { const url=new URL(raw); return url.protocol==='https:' ? url.href : null; }
+  catch { return null; }
+}
+function flash(message, undo=null) {
+  state.undo=undo;
+  byId('message').textContent=message;
+  byId('undo').hidden=!undo;
+  byId('notice').hidden=false;
+}
+async function request(path, options={}, token=state.session?.access_token) {
+  const response=await fetch(settings.url+path,{
+    ...options,
+    headers:{apikey:settings.publishableKey,...(token?{Authorization:'Bearer '+token}:{}),
+      'Content-Type':'application/json',...options.headers},
+  });
+  if(!response.ok) throw new Error('HTTP '+response.status);
+  return response.status===204 ? null : response.json();
+}
+async function load() {
+  if(preview) {
+    state.items=demo;
+    state.marks=JSON.parse(localStorage.getItem('hq-demo-marks')||'{}');
+    return;
+  }
+  if(await request('/rest/v1/rpc/hq_can_open',{method:'POST',body:'{}'})!==true) throw new Error('Нет доступа');
+  const [items, marks]=await Promise.all([
+    request('/rest/v1/hq_items?select=*&order=priority.asc'),
+    request('/rest/v1/hq_marks?select=*'),
+  ]);
+  state.items=items;
+  state.marks=Object.fromEntries(marks.map(mark=>[mark.item_id,mark]));
+}
+async function persist(item, value) {
+  if(preview) {
+    const next={...state.marks,[item.id]:value};
+    localStorage.setItem('hq-demo-marks',JSON.stringify(next));
+    return value;
+  }
+  const body={item_id:item.id,status:value.status,answer:value.answer,marked_at:value.marked_at};
+  const rows=await request('/rest/v1/hq_marks?on_conflict=item_id',{
+    method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify(body),
+  });
+  if(rows.length!==1) throw new Error('Запись не подтверждена');
+  return rows[0];
+}
+async function mark(item,status,answer=null,previous=null) {
+  if(state.pending) return false;
+  const old=state.marks[item.id]||{status:'open',answer:null,marked_at:null};
+  state.pending=true;
+  byId('undo').disabled=true;
+  try {
+    const value=previous||{status,answer,marked_at:status==='open'?null:new Date().toISOString()};
+    state.marks[item.id]=await persist(item,value);
+    render();
+    const label={open:'Возвращено в новые',done:'Сохранено в журнале',seen:'Сохранено в «Просмотрено»',answered:'Ответ сохранён'}[status];
+    flash(label,previous?null:()=>mark(item,old.status,old.answer,old));
+    return true;
+  } catch {
+    flash('Не сохранилось. Повторите попытку.',previous?()=>mark(item,status,answer,previous):null);
+    return false;
+  } finally { state.pending=false; byId('undo').disabled=false; }
+}
+function taskCard(item) {
+  const card=element('article',null,'card task');
+  const text=element('div');
+  text.append(element('h3',item.title),element('p',item.body,'meta'));
+  const action=item.kind==='question'
+    ?button('Ответить',()=>{state.selected=item;byId('response').reset();byId('voice').textContent='';byId('answer').showModal();})
+    :button('Сделано',()=>mark(item,'done'));
+  card.append(text,action);
+  return card;
+}
+function openItem(item) {
+  const content=byId('content');
+  content.replaceChildren(element('h2',item.title),element('p',item.body));
+  const source=safeLink(item.source_url);
+  if(source) {
+    const link=element('a','Источник');
+    link.href=source;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    content.append(link);
+  }
+  if(item.audio_path&&!preview) {
+    const audio=document.createElement('audio');
+    audio.controls=true;
+    content.append(audio);
+    request('/storage/v1/object/sign/hq-audio/'+item.audio_path.split('/').map(encodeURIComponent).join('/'),{
+      method:'POST',body:JSON.stringify({expiresIn:900}),
+    }).then(result=>{audio.src=settings.url+'/storage/v1'+result.signedURL;})
+      .catch(()=>content.append(element('p','Аудио недоступно.')));
+  }
+  const controls=element('div',null,'controls');
+  if(state.marks[item.id]?.status!=='seen') {
+    controls.append(button('Просмотрено',async()=>{if(await mark(item,'seen')) byId('detail').close();}));
+  }
+  content.append(controls);
+  byId('detail').showModal();
+}
+function render() {
+  const actions=state.items.filter(item=>!categories[item.kind]&&(!state.marks[item.id]||state.marks[item.id].status==='open'));
+  byId('actions').replaceChildren(...(actions.length?actions.slice(0,3).map(taskCard):[element('p','Открытых дел нет.','meta')]));
+  byId('more').hidden=actions.length<=3;
+  byId('remaining').replaceChildren(...actions.slice(3).map(taskCard));
+  byId('materials').replaceChildren(...Object.entries(categories).map(([kind,label])=>{
+    const panel=element('details',null,'card');
+    const items=state.items.filter(item=>item.kind===kind&&state.marks[item.id]?.status!=='seen');
+    panel.append(element('summary',label+(items.length?' · '+items.length:'')));
+    for(const item of items) {
+      const row=element('div',null,'media-entry');
+      row.append(button(item.title,()=>openItem(item),true));
+      panel.append(row);
+    }
+    if(!items.length) panel.append(element('p','Новых материалов нет.','meta'));
+    return panel;
+  }));
+  const history=state.items.filter(item=>state.marks[item.id]?.status && state.marks[item.id].status!=='open')
+    .sort((a,b)=>Date.parse(state.marks[b.id].marked_at)-Date.parse(state.marks[a.id].marked_at));
+  byId('history').replaceChildren(...history.map(item=>{
+    const record=state.marks[item.id];
+    const card=element('article',null,'card');
+    const date=record.marked_at?new Date(record.marked_at).toLocaleString('ru-RU'):'';
+    const label={done:'Сделано',seen:'Просмотрено',answered:item.processed_at?'Учтён ИИ':'Ответ сохранён'}[record.status];
+    card.append(element('h3',item.title),element('p',label+' · '+date,'meta'));
+    if(record.answer) card.append(element('p',record.answer));
+    const controls=element('div',null,'controls');
+    if(categories[item.kind]) controls.append(button('Открыть',()=>openItem(item),true));
+    controls.append(button('Вернуть в новые',()=>mark(item,'open'),true));
+    card.append(controls);
+    return card;
+  }));
+  if(!history.length) byId('history').append(element('p','Отметок пока нет.','meta'));
+}
+async function show() {
+  await load();
+  render();
+  byId('workspace').hidden=false;
+  byId('access').hidden=true;
+}
+byId('date').textContent=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Stockholm'}).format(new Date());
+byId('undo').onclick=()=>state.undo?.();
+byId('cancel').onclick=()=>byId('answer').close();
+byId('answer').addEventListener('close',()=>{state.speech?.abort();state.speech=null;});
+byId('response').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const field=event.currentTarget.querySelector('textarea');
+  if(!field.value.trim()) return;
+  if(await mark(state.selected,'answered',field.value.trim())) byId('answer').close();
+  else byId('voice').textContent='Не сохранилось. Ваш ответ остался в поле.';
+});
+byId('mic').onclick=()=>{
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Recognition) {byId('voice').textContent='Диктовка в этом браузере недоступна. Можно ввести текст.';return;}
+  if(state.speech) {state.speech.stop();return;}
+  const speech=new Recognition();
+  state.speech=speech;
+  speech.lang='ru-RU';
+  speech.onresult=event=>{
+    const field=byId('response').querySelector('textarea');
+    field.value=(field.value+' '+event.results[0][0].transcript).trim();
+  };
+  speech.onerror=()=>{byId('voice').textContent='Диктовка недоступна. Можно ввести текст.';};
+  speech.onend=()=>{state.speech=null;byId('mic').textContent='Микрофон';};
+  byId('voice').textContent='Распознавание выполняет браузер.';
+  try {speech.start();byId('mic').textContent='Остановить';}
+  catch {speech.onerror();speech.onend();}
+};
+byId('login').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const [email,password]=event.currentTarget.querySelectorAll('input');
+  try {
+    state.session=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:email.value,password:password.value})},null);
+    password.value='';
+    await show();
+    sessionStorage.setItem(authKey,JSON.stringify(state.session));
+  } catch {state.session=null;byId('access-message').textContent='Не удалось войти или загрузить Штаб.';}
+});
+(async()=>{
+  if(preview){await show();return;}
+  if(!settings.url||!settings.publishableKey){byId('access-message').textContent='Подключение к закрытой базе ещё не настроено.';return;}
+  try {
+    state.session=JSON.parse(sessionStorage.getItem(authKey)||'null');
+    if(state.session&&state.session.expires_at>Date.now()/1000){await show();return;}
+  } catch {sessionStorage.removeItem(authKey);}
+  byId('access-message').textContent='Вход в личный Штаб';
+  byId('login').hidden=false;
+})();
+
