@@ -14,7 +14,7 @@ const demo = [
 ];
 const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname === '' && location.protocol === 'file:';
 const preview = local && !settings.url;
-const authKey = 'hq-session';
+const authKey = 'hq-owner-session-v1';
 const state = { items:[], marks:{}, session:null, selected:null, undo:null, pending:false, speech:null };
 
 function element(tag, text, className) {
@@ -39,7 +39,23 @@ function flash(message, undo=null) {
   byId('undo').hidden=!undo;
   byId('notice').hidden=false;
 }
+let refreshPending;
+async function renewSession() {
+  if(!refreshPending) {
+    refreshPending=request('/auth/v1/token?grant_type=refresh_token',{
+      method:'POST',body:JSON.stringify({refresh_token:state.session.refresh_token}),
+    },null).then(session=>{
+      state.session=session;
+      localStorage.setItem(authKey,JSON.stringify(session));
+    }).finally(()=>{refreshPending=null;});
+  }
+  await refreshPending;
+}
 async function request(path, options={}, token=state.session?.access_token) {
+  if(token&&state.session?.expires_at<=Date.now()/1000+60&&state.session.refresh_token){
+    await renewSession();
+    token=state.session.access_token;
+  }
   const response=await fetch(settings.url+path,{
     ...options,
     headers:{apikey:settings.publishableKey,...(token?{Authorization:'Bearer '+token}:{}),
@@ -168,6 +184,15 @@ async function show() {
   render();
   byId('workspace').hidden=false;
   byId('access').hidden=true;
+  if(!preview&&!byId('logout')){
+    const logout=button('Выйти',async()=>{
+      try{await request('/auth/v1/logout?scope=local',{method:'POST'});}catch{}
+      localStorage.removeItem(authKey);
+      location.reload();
+    },true);
+    logout.id='logout';
+    byId('date').parentElement.append(logout);
+  }
 }
 byId('date').textContent=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Stockholm'}).format(new Date());
 byId('undo').onclick=()=>state.undo?.();
@@ -204,17 +229,22 @@ byId('login').addEventListener('submit',async event=>{
     state.session=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:email.value,password:password.value})},null);
     password.value='';
     await show();
-    sessionStorage.setItem(authKey,JSON.stringify(state.session));
+    localStorage.setItem(authKey,JSON.stringify(state.session));
   } catch {state.session=null;byId('access-message').textContent='Не удалось войти или загрузить Штаб.';}
 });
 (async()=>{
   if(preview){await show();return;}
   if(!settings.url||!settings.publishableKey){byId('access-message').textContent='Подключение к закрытой базе ещё не настроено.';return;}
   try {
-    state.session=JSON.parse(sessionStorage.getItem(authKey)||'null');
+    state.session=JSON.parse(localStorage.getItem(authKey)||'null');
+    if(state.session&&state.session.expires_at<=Date.now()/1000+60&&state.session.refresh_token){
+      await renewSession();
+    }
     if(state.session&&state.session.expires_at>Date.now()/1000){await show();return;}
-  } catch {sessionStorage.removeItem(authKey);}
+  } catch {localStorage.removeItem(authKey);state.session=null;}
   byId('access-message').textContent='Вход в личный Штаб';
   byId('login').hidden=false;
 })();
+
+
 
