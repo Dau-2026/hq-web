@@ -127,7 +127,7 @@ function openItem(item) {
   content.replaceChildren(element('h2',item.title),element('p',item.body));
   const source=safeLink(item.source_url);
   if(source) {
-    const link=element('a','Источник');
+    const link=element('a',item.kind==='result'?'Открыть исходный материал ↗':'Источник ↗');
     link.href=source;
     link.target='_blank';
     link.rel='noopener noreferrer';
@@ -190,6 +190,52 @@ function renderWeek() {
     return cell;
   }));
 }
+function renderOverview() {
+  const urgent=state.items.filter(x=>x.kind==='question'&&(!state.marks[x.id]||state.marks[x.id].status==='open'));
+  byId('urgent').replaceChildren(...(urgent.length?urgent.slice(0,3).map(taskCard):[element('p','Вопросов, требующих ответа, в новом Штабе пока нет.','meta')]));
+  byId('more-urgent').hidden=urgent.length<=3;
+  byId('remaining-urgent').replaceChildren(...urgent.slice(3).map(taskCard));
+  const unread=state.items.filter(x=>x.kind==='result'&&state.marks[x.id]?.status!=='seen');
+  byId('review-count').textContent=unread.length;
+  byId('review').replaceChildren(...unread.slice(0,5).map(item=>{
+    const row=element('article',null,'review-row');
+    const open=button(item.title,()=>openItem(item),true);
+    open.classList.add('open-result');
+    const controls=element('div',null,'review-actions');
+    const source=safeLink(item.source_url);
+    if(source){
+      const link=element('a','Источник ↗');
+      link.href=source;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      controls.append(link);
+    }
+    controls.append(button('Просмотрено',()=>mark(item,'seen'),true));
+    row.append(open,controls);
+    return row;
+  }));
+  if(!unread.length) byId('review').append(element('p','Непросмотренных результатов нет.','meta'));
+  if(unread.length>5){
+    const more=element('a','Все результаты');
+    more.href='#media';
+    more.onclick=()=>{const panel=byId('materials').querySelector('[data-kind="result"]');if(panel)panel.open=true;};
+    byId('review').append(more);
+  }
+  const learning=state.items.filter(x=>x.kind==='project'&&(x.id==='previous-project-agents3'||x.area==='study'));
+  const panel=byId('project-focus');
+  panel.replaceChildren();
+  if(learning.length){
+    panel.append(element('h3','Обучение и YouTube'));
+    const cards=element('div',null,'project-highlights');
+    for(const item of learning.slice(0,3)){
+      const card=element('article',null,'card project-cell');
+      card.dataset.area=item.area||'study';
+      card.append(element('h3',item.title),element('p',item.body.replace('Следующий шаг на момент сохранения\n',''),'project-text'));
+      cards.append(card);
+    }
+    panel.append(cards);
+  }
+}
 function renderProjects() {
   const panels=state.items.filter(x=>x.kind==='project').map(item=>{
     const panel=element('details',null,'card project-cell');
@@ -203,7 +249,8 @@ function renderProjects() {
 function render() {
   renderWeek();
   renderProjects();
-  const actions=state.items.filter(item=>['task','question'].includes(item.kind)&&(!item.scheduled_for||item.scheduled_for<=dayKey(new Date()))&&(!state.marks[item.id]||state.marks[item.id].status==='open'));
+  renderOverview();
+  const actions=state.items.filter(item=>item.kind==='task'&&(!item.scheduled_for||item.scheduled_for<=dayKey(new Date()))&&(!state.marks[item.id]||state.marks[item.id].status==='open'));
   byId('task-count').textContent=actions.length ? 'Открыто: '+actions.length : '';
   byId('history-count').textContent=Object.values(state.marks).filter(mark=>mark.status!=='open').length;
   const expanded=new Set([...byId('materials').querySelectorAll('details[open]')].map(panel=>panel.dataset.kind));
@@ -247,6 +294,18 @@ function render() {
 async function show() {
   await load();
   render();
+  const shortcuts=byId('shortcuts');
+  shortcuts.replaceChildren(...[
+    ['Меню','https://dau-2026.github.io/Matplan/','personal'],
+    ['Шведский','https://dau-2026.github.io/Tr-na-Svenska/','study'],
+  ].map(([label,url,area])=>{
+    const link=element('a',label+' ↗','shortcut');
+    link.dataset.area=area;
+    link.href=url;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    return link;
+  }));
   byId('workspace').hidden=false;
   byId('access').hidden=true;
   if(!preview&&!byId('logout')){
