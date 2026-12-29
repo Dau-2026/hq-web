@@ -1,4 +1,5 @@
 import { settings } from './config.js';
+import { showClassic } from './classic.js';
 
 const byId = id => document.getElementById(id);
 const areas = {work:'Работа',business:'Бизнес',study:'Учёба',personal:'Личное'};
@@ -291,7 +292,16 @@ function render() {
   }));
   if(!history.length) byId('history').append(element('p','Отметок пока нет.','meta'));
 }
+async function logout() {
+  try{await request('/auth/v1/logout?scope=local',{method:'POST'});}catch{}
+  localStorage.removeItem(authKey);
+  location.reload();
+}
 async function show() {
+  if(!preview) {
+    if(await request('/rest/v1/rpc/hq_can_open',{method:'POST',body:'{}'})!==true) throw new Error('Нет доступа');
+    if(await showClassic(request,logout)) return;
+  }
   await load();
   render();
   const shortcuts=byId('shortcuts');
