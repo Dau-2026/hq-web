@@ -394,6 +394,58 @@ byId('mic').onclick=()=>{
   try {speech.start();byId('mic').textContent='Остановить';}
   catch {speech.onerror();speech.onend();}
 };
+const loginForm=byId('login');
+const resetButton=button('Забыли пароль?',async()=>{
+  const email=loginForm.querySelector('input[type=email]');
+  if(!email.reportValidity()) return;
+  resetButton.disabled=true;
+  const redirect=new URL('./',location.href);
+  try{
+    await request('/auth/v1/recover?redirect_to='+encodeURIComponent(redirect.href),{
+      method:'POST',body:JSON.stringify({email:email.value.trim()}),
+    },null);
+    byId('access-message').textContent='Если адрес зарегистрирован, придёт письмо для Штаба. Проверьте также папку «Спам».';
+  }catch{
+    byId('access-message').textContent='Письмо отправить не удалось. Попробуйте позже.';
+  }finally{resetButton.disabled=false;}
+},true);
+loginForm.append(resetButton);
+
+async function showRecovery() {
+  const values=new URLSearchParams(location.hash.slice(1));
+  if(values.get('type')!=='recovery'||!values.get('access_token')) return false;
+  const token=values.get('access_token');
+  history.replaceState(null,'',location.pathname+location.search);
+  const form=document.createElement('form');
+  const label=element('label','Новый пароль для Штаба');
+  const password=document.createElement('input');
+  password.type='password';
+  password.autocomplete='new-password';
+  password.required=true;
+  password.minLength=8;
+  const submit=element('button','Сохранить новый пароль');
+  const status=element('p');
+  status.setAttribute('role','status');
+  label.append(password);
+  form.append(label,submit,status);
+  byId('access-message').textContent='Задайте новый пароль для Штаба';
+  byId('access').append(form);
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    submit.disabled=true;
+    try{
+      await request('/auth/v1/user',{method:'PUT',body:JSON.stringify({password:password.value})},token);
+      try{await request('/auth/v1/logout?scope=global',{method:'POST'},token);}catch{}
+      localStorage.removeItem(authKey);
+      password.value='';
+      form.remove();
+      loginForm.hidden=false;
+      byId('access-message').textContent='Пароль Штаба обновлён. Войдите с новым паролем.';
+    }catch{status.textContent='Пароль не изменён. Проверьте требования или запросите новую ссылку.';}
+    finally{submit.disabled=false;}
+  });
+  return true;
+}
 byId('login').addEventListener('submit',async event=>{
   event.preventDefault();
   const [email,password]=event.currentTarget.querySelectorAll('input');
@@ -407,6 +459,7 @@ byId('login').addEventListener('submit',async event=>{
 (async()=>{
   if(preview){await show();return;}
   if(!settings.url||!settings.publishableKey){byId('access-message').textContent='Подключение к закрытой базе ещё не настроено.';return;}
+  if(await showRecovery()) return;
   try {
     state.session=JSON.parse(localStorage.getItem(authKey)||'null');
     if(state.session&&state.session.expires_at<=Date.now()/1000+60&&state.session.refresh_token){
