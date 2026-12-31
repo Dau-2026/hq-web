@@ -70,6 +70,20 @@ function classicFrameBootstrap() {
     onFinal:callback=>finals.add(callback),
     onState:callback=>states.add(callback),
   };
+  document.addEventListener('DOMContentLoaded',()=>{
+    const tools=document.getElementById('tools');
+    if(!tools) return;
+    const signout=document.createElement('button');
+    signout.id='hq-signout';
+    signout.type='button';
+    signout.textContent='Выйти из Штаба';
+    signout.onclick=async()=>{
+      signout.disabled=true;
+      try{await rpc('logout');}
+      catch{signout.disabled=false;}
+    };
+    tools.append(signout);
+  });
   window.claude={use:async name=>name==='db'?database:name==='dictation'?(await rpc('voice-check')?voice:null):null};
 }
 
@@ -81,12 +95,7 @@ export async function showClassic(request, logout) {
   const frame=document.createElement('iframe');
   frame.title='Штаб';
   frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
-  frame.style.cssText='display:block;width:100%;height:100dvh;border:0;background:#f3f8fb';
-  const signout=document.createElement('button');
-  signout.type='button';
-  signout.textContent='Выйти из Штаба';
-  signout.style.cssText='position:fixed;right:10px;bottom:10px;z-index:1;font-size:13px';
-  signout.onclick=logout;
+  frame.style.cssText='display:block;width:100%;height:100%;min-height:0;border:0;background:#f3f8fb';
   const allow=new Set(['answers','decide','projects','usage','replies','habits','done','news','weeks','wins','profile','status','auto']);
   const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
   let recognition=null;
@@ -97,7 +106,8 @@ export async function showClassic(request, logout) {
     if(event.source!==frame.contentWindow||m?.channel!=='hq-classic'||!Number.isSafeInteger(m.key)) return;
     try {
       let value;
-      if(m.op==='voice-check') value=Boolean(Recognition);
+      if(m.op==='logout') await logout();
+      else if(m.op==='voice-check') value=Boolean(Recognition);
       else if(m.op==='voice-start'){
         if(!Recognition) throw new Error('Диктовка недоступна');
         if(!recognition){
@@ -134,8 +144,8 @@ export async function showClassic(request, logout) {
   const policy="<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'\">";
   const bootstrap='<script>('+classicFrameBootstrap.toString()+')();</'+'script>';
   frame.srcdoc=html.replace(/<head[^>]*>/i,head=>head+policy+bootstrap);
-  document.body.replaceChildren(frame,signout);
+  frame.style.height='100dvh';
+  document.body.replaceChildren(frame);
   document.body.style.margin='0';
   return true;
 }
-
