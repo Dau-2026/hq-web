@@ -1,5 +1,5 @@
 import { settings } from './config.js';
-import { showClassic } from './classic.js';
+import { showClassic } from './classic.js?v=20261231';
 
 const byId = id => document.getElementById(id);
 const areas = {work:'Работа',business:'Бизнес',study:'Учёба',personal:'Личное'};
